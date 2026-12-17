@@ -1,0 +1,275 @@
+\documentclass[a4paper,UKenglish,cleveref,autoref,thm-restate]{lipics-v2021}
+\pdfoutput=1
+\hideLIPIcs
+\bibliographystyle{plainurl}
+\usepackage{booktabs}
+\renewcommand{\floatpagefraction}{.88}
+\renewcommand{\topfraction}{.90}
+\renewcommand{\bottomfraction}{.85}
+\renewcommand{\textfraction}{.08}
+\setcounter{totalnumber}{4}
+\setcounter{topnumber}{3}
+\title{Exact String Matching on Arabic UTF-8 Text}
+\titlerunning{Exact String Matching on Arabic UTF-8 Text}
+\author{Menna Mohamed Mohamed Diab}{Faculty of Artificial Intelligence, Kafrelsheikh University, Kafr El-Sheikh, Egypt}{}{}{}
+\author{Yasmin Mostafa Yassin El-Sayed}{Faculty of Artificial Intelligence, Kafrelsheikh University, Kafr El-Sheikh, Egypt}{}{}{}
+\author{Malak Tarek Saleh El-Balasy}{Faculty of Artificial Intelligence, Kafrelsheikh University, Kafr El-Sheikh, Egypt}{}{}{}
+\author{Amira Saber Saadin Amer}{Faculty of Artificial Intelligence, Kafrelsheikh University, Kafr El-Sheikh, Egypt}{}{}{}
+\author{Catherine William Ghobrial Ibrahim}{Faculty of Artificial Intelligence, Kafrelsheikh University, Kafr El-Sheikh, Egypt}{}{}{}
+\author{Ahmed Ehab Refaat Osman}{Faculty of Artificial Intelligence, Kafrelsheikh University, Kafr El-Sheikh, Egypt}{}{}{}
+% Provisional Roman spellings, to be confirmed by the six authors. Arabic roster is included below.
+\authorrunning{M. M. M. Diab et al.}
+\Copyright{Menna Mohamed Mohamed Diab, Yasmin Mostafa Yassin El-Sayed, Malak Tarek Saleh El-Balasy, Amira Saber Saadin Amer, Catherine William Ghobrial Ibrahim and Ahmed Ehab Refaat Osman}
+\ccsdesc[500]{Theory of computation~Pattern matching}
+\ccsdesc[300]{General and reference~Empirical studies}
+\keywords{exact string matching, Arabic UTF-8, KMP, Boyer--Moore--Horspool, Aho--Corasick, Unicode, benchmarking}
+\nolinenumbers
+\begin{document}
+\maketitle
+\begin{center}\includegraphics[width=.95\linewidth]{authors/arabic-roster.png}\end{center}
+\begin{abstract}
+Exact string matching is a fundamental operation in information retrieval, yet its practical performance depends on the representation of multilingual text. We investigate whether the relative performance of Knuth--Morris--Pratt (KMP), Boyer--Moore--Horspool (BMH), Aho--Corasick, and the C++ standard-library find changes between Arabic and English Wikipedia text when searching UTF-8 bytes or decoded Unicode code points. We implement equivalent overlapping-match semantics, validate match positions against a reference, and evaluate 192 workloads with nine measured runtime repetitions and separate process-memory measurements. On Arabic bytes, BMH wins on 25 of 30 sampled articles and is 2.20 times faster than the library baseline by median paired speedup (Holm-adjusted p = 6.98 \ensuremath{\times} 10\ensuremath{^{-5}}). The library baseline wins on all 30 articles in each of the other three language--representation groups. Arabic code-point searches are faster for all four methods when decoding is excluded. A controlled dense byte-table ablation accelerates BMH by 2.29 times on Arabic and 1.97 times on English. The results demonstrate the importance of encoding and implementation choices in this sampled single-pattern setting, while not establishing a universal language effect.
+\end{abstract}
+\section{Introduction}
+String matching finds every occurrence of a pattern within a text. Search engines, indexing, document processing, and text-analysis pipelines frequently depend on this primitive. Classic algorithms differ in how they reuse previous comparisons, skip windows, or organize patterns into an automaton. Their asymptotic complexity alone cannot predict elapsed time on a particular text and implementation.
+
+UTF-8 represents each Unicode scalar value using one to four bytes \cite{unicode}. Arabic letters commonly occupy two bytes; ASCII English letters occupy one. Therefore the same sequence of code points can expose different lengths and symbol distributions under byte-level matching. Decoded code points permit direct symbol comparisons but require wider storage. This distinction motivates measuring both representations rather than choosing one implicitly.
+
+\textbf{Research question.} Does the relative performance of KMP, BMH, Aho--Corasick and the C++ standard-library find differ between Arabic and English Wikipedia text when matching UTF-8 bytes versus Unicode code points? We examine runtime, process memory, scaling and one engineering ablation in a common single-pattern setting.
+
+\textbf{Contributions. This study provides:}
+\begin{itemize}
+\item Comparable generic C++20 implementations and shared correctness tests.
+\item A documented 192-workload bilingual benchmark with paired statistical comparisons.
+\item Empirical scaling and process-memory measurements.
+\item A controlled comparison of hash-based and dense BMH byte shift tables.
+\end{itemize}
+\section{Related work}
+\subsection{Reusing comparisons and skipping text}
+Knuth, Morris and Pratt introduced a method that avoids reconsidering previously matched characters by retaining prefix information \cite{kmp}. Its deterministic linear scan makes it a useful reference algorithm regardless of the input alphabet. Boyer and Moore approached the problem differently: their algorithm compares from the right of a candidate window and uses information from mismatches to skip positions \cite{bm}. Horspool simplified the shift rule, using the symbol at the right boundary of the window as the basis for a shift \cite{bmh}. These approaches can reduce the number of inspected text symbols, but their useful skips depend on both pattern and text.
+
+Sunday proposed a different shift strategy that uses a symbol beyond the current window \cite{sunday}. Smith experimentally investigated variations of fast substring searching \cite{smith}. Crochemore and Perrin gave the Two-Way string-matching algorithm, which offers linear-time matching with constant auxiliary space in its theoretical form \cite{twoway}. These alternatives illustrate the distinction between guarantees and practical engineering. We do not implement Sunday, Smith's variants or Two-Way; they contextualize the design choices and do not form part of the measured rankings.
+
+\subsection{Automaton matching}
+Aho and Corasick construct a finite-state pattern-matching machine from a dictionary and use failure links to share scanning work across patterns \cite{aho}. When a state or suffix corresponds to a pattern, the algorithm reports its occurrence. Its strength is simultaneous search for multiple patterns. Our study includes this method as a common exact-matching algorithm but restricts all methods to one pattern per workload. The comparison therefore measures the cost of this implementation in a single-pattern setting rather than the algorithm's potential advantage for a large dictionary.
+
+\subsection{Experimental evaluation and the representation gap}
+Faro and Lecroq surveyed a broad range of exact online matching algorithms, organizing the field beyond a single worst-case bound \cite{survey}. Their experimental evaluation demonstrates the importance of comparing algorithms on actual workloads \cite{eval}. Earlier results cannot be treated as precise runtime baselines for our machine, compiler, or documents. We instead use the C++ standard library as an actual executable baseline under the same protocol as the custom algorithms.
+
+Our experiment complements these works by treating character representation as an explicit experimental factor. It uses two language-specific Wikipedia samples and two views of each exact input sequence. Arabic and English documents are not translations or length-matched pairs, so the design supports paired within-document representation and algorithm comparisons, but only descriptive comparisons between languages. We do not claim that multilingual exact matching or UTF-8 benchmarking is a new problem; our contribution is an empirical course-project study under a documented configuration.
+
+The theoretical account below interprets symbols abstractly. For a UTF-8 byte sequence, the alphabet is bounded by 256 possible values; for scalar values, a dense Unicode-sized table is possible in principle but may be memory-inefficient. This difference motivates the byte-table engineering experiment in Section 8.
+
+\section{Algorithms and engineering}
+Let T be a sequence of n symbols and P a non-empty sequence of m symbols, with z reported matches. A match starts at index i when T[i+j] = P[j] for all 0 \ensuremath{\leq} j \textless{} m. Output indices are zero-based and expressed in the units of the searched sequence. Overlapping matches are retained. An empty pattern returns no matches under the project convention.
+
+\subsection{KMP}
+KMP first computes the longest proper prefix that is also a suffix (LPS) for every prefix of P. During search, the current pattern position is advanced when symbols agree; on disagreement, LPS gives a smaller compatible prefix without moving the text position backward. When m symbols match, the current start is appended and matching resumes at LPS[m-1] so overlaps are not lost. LPS construction costs O(m), scanning O(n), and the auxiliary vector O(m), excluding output storage O(z). The generic implementation uses contiguous vectors of indices.
+
+\subsection{BMH}
+BMH initializes each pattern-symbol shift to its distance from the right end, omitting the last position. Symbols absent from the table use the default shift m. At each candidate start, comparison proceeds from the right end toward the left. Whether the window matches or mismatches, the next start is obtained by consulting the shift of the current last text symbol. Positive shifts preserve the ability to report overlaps. For an unordered\_map with expected constant lookup, pattern setup is expected O(m), and the worst-case comparison count is O(nm). With k distinct symbols in the preprocessed prefix, table storage is O(k) entries, excluding buckets and output. Hash-table constants apply on every shift.
+
+\subsection{Aho--Corasick}
+A trie stores the pattern dictionary. A breadth-first traversal constructs a failure link from each node to a compatible proper-suffix state; output links point toward terminal suffix states. The implementation uses unordered\_map transitions and materializes (pattern ID, start) records. For total pattern length M, the trie and links use O(M) nodes/edges plus pattern and output metadata. Construction time depends on failure-transition organization; this sparse implementation follows links when required. With expected constant hash lookup and a fixed automaton, a scan is O(n+z) in the usual amortized analysis. In this study M=m, because one pattern is inserted.
+
+\subsection{Standard-library baseline}
+The baseline repeatedly invokes std::string::find (bytes) or std::u32string::find (code points), advancing the next start to the previous hit plus one. The loop materializes the same positions as the custom matchers. We treat this library as a black-box implementation in the installed libstdc++; the C++ interface does not establish the exact measured algorithm or vectorization strategy. Its output requires O(z) indices.
+
+\begin{table}[!htbp]
+\centering
+\caption{Complexity of the studied implementations (output storage excluded).}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.189\linewidth}>{\raggedright\arraybackslash}p{0.252\linewidth}>{\raggedright\arraybackslash}p{0.252\linewidth}>{\raggedright\arraybackslash}p{0.207\linewidth}@{}}
+\toprule
+\textbf{Method} & \textbf{Pattern setup} & \textbf{Search} & \textbf{Auxiliary state} \\
+\midrule
+KMP & O(m) & O(n) & O(m) \\
+BMH hash & Expected O(m) & O(nm) worst case & O(k) entries \\
+Aho--Corasick & Trie/links; depends on transitions & O(n+z), expected lookup & O(M) nodes/edges \\
+Library find & Library-dependent & Library-dependent & Library-dependent \\
+\bottomrule
+\end{tabular}
+\end{table}
+\section{Experimental design}
+\subsection{Corpus creation}
+The source is Wikimedia's dated Wikipedia XML article dumps \cite{wikimedia}. We used the first selected Arabic and English shards dated 2026-12-01. The preparation scripts stream compressed XML, select non-redirect main-namespace articles, parse wiki markup with mwparserfromhell 0.7.3, remove selected constructs, strip code, and collapse whitespace. The resulting plain-text approximation is not a linguistically annotated corpus; some markup can remain. Each language has 250 prepared articles and an associated manifest, alongside a concatenated corpus.
+
+\begin{table}[!htbp]
+\centering
+\caption{Prepared article corpora (excluding separators).}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.225\linewidth}>{\raggedright\arraybackslash}p{0.153\linewidth}>{\raggedright\arraybackslash}p{0.288\linewidth}>{\raggedright\arraybackslash}p{0.234\linewidth}@{}}
+\toprule
+\textbf{Language} & \textbf{Articles} & \textbf{Article code points} & \textbf{Dump date} \\
+\midrule
+Arabic & 250 & 5,963,916 & 2026-12-01 \\
+English & 250 & 7,634,303 & 2026-12-01 \\
+\bottomrule
+\end{tabular}
+\end{table}
+\subsection{Workload selection}
+From the eligible prepared articles, a deterministic pseudorandom order with seed 20261201 selects 30 articles per language. Each article contributes two patterns that occur in its text (four and eight code points) and one absent pattern (eight code points). For a present pattern, the generator selects a word of sufficient length and then a code-point substring of the required size. It generates the absent pattern from the article's observed word alphabet and explicitly checks absence, trying at most 1,000 candidates before skipping the article. Per-document random generators derive deterministic seeds from the master seed and document identifiers. This creates 180 main workloads: two languages \ensuremath{\times} 30 articles \ensuremath{\times} three pattern cases. Six nested prefixes of the corpus per language (10,000; 50,000; 100,000; 250,000; 500,000; 1,000,000 code points) add 12 scaling workloads. For each language, the same present eight-code-point pattern chosen from the smallest prefix is used for all six sizes. The scaling rows are not extra independent articles.
+
+\begin{table}[!htbp]
+\centering
+\caption{Experimental factors and measurement counts.}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.27\linewidth}>{\raggedright\arraybackslash}p{0.63\linewidth}@{}}
+\toprule
+\textbf{Factor} & \textbf{Levels / values} \\
+\midrule
+Language & Arabic, English \\
+Representation & UTF-8 bytes; Unicode code points \\
+Method & KMP, BMH (hash), Aho--Corasick, library find \\
+Workload & 180 main + 12 scaling = 192 \\
+Runtime & 9 repetitions: 192 \ensuremath{\times} 2 \ensuremath{\times} 4 \ensuremath{\times} 9 = 13,824 \\
+Process memory & 192 \ensuremath{\times} 2 \ensuremath{\times} 4 = 1,536 fresh processes \\
+BMH byte ablation & 192 \ensuremath{\times} 2 variants \ensuremath{\times} 9 = 3,456 timings \\
+\bottomrule
+\end{tabular}
+\end{table}
+\subsection{Text representation and verification}
+The decoded representation uses a UTF-8 decoder that rejects malformed sequences, overlong encodings, surrogate values, and values above U+10FFFF. Byte and code-point offsets need not be numerically equal: a two-byte Arabic letter advances one code-point position. For valid UTF-8 patterns and text, exact code-point equality corresponds to equality of their encoding; no normalization, folding, diacritic removal or grapheme segmentation is performed. Therefore the study compares the same literal pattern under two representations, not semantic or approximate matching.
+
+Four test executables validate KMP, BMH, Aho--Corasick and shared correctness. Tests include English and Arabic, overlapping occurrences, absent patterns, a suffix, duplicate pattern IDs and empty inputs. For each benchmark workload the complete returned position sets are compared with a simple std::search reference for the applicable representation, with match-count checks in timed repetitions. All 192 workloads were verified in both the runtime and recovered memory experiments.
+
+\section{Measurement and statistical analysis}
+\subsection{Platform and benchmarking protocol}
+Experiments ran on Windows 11 (build 26300), AMD64, with an Intel Xeon W-11955M (2.60 GHz, 16 logical CPUs) and 31.28 GiB of OS-reported physical memory (later confirmed using Windows CIM queries). GCC 16.2.0 (MSYS2 UCRT64) compiled C++20 code using -O3 -DNDEBUG -Wall -Wextra -Wpedantic. Data and scripts used Python 3.14.11. No algorithm parameters were tuned on test data.
+
+Each method receives one unmeasured warm-up and nine measured repetitions with rotated method order. Timing uses a steady clock and includes method-specific preprocessing, searching and materializing output. Input I/O, decoding, reference checks and final output destruction are excluded. Thus the reported times describe search with an already prepared representation, not complete document ingestion. The configurations and match semantics remain fixed across languages. An original custom heap-instrumentation executable crashed at shutdown; its measurements were discarded. The preserved runtime file was validated and only memory measurements were recovered in fresh OS processes.
+
+\subsection{Aggregation and hypothesis tests}
+For each workload, method and representation, the median of nine runtime repetitions is the robust estimate; interquartile ranges (IQRs) retain timing dispersion. The three main pattern medians are combined by geometric mean within each article. Primary comparisons then use 30 article-level paired observations per language. A reported speedup A over B is the median of paired ratios time(B)/time(A), not a ratio of the two group medians.
+
+The Wilcoxon signed-rank test \cite{wilcoxon} compares article-paired log runtimes using two-sided alternatives. Holm's correction \cite{holm} controls multiple comparisons separately for 24 algorithm-pair tests, eight representation tests, and two ablation tests; adjusted p \textless{} 0.05 is marked significant. The nine repeated measurements are not treated as independent documents. Log-log scaling slopes are descriptive fits to six nested prefixes, not separate hypothesis tests.
+
+\section{Main runtime results}
+\begin{table}[!htbp]
+\centering
+\caption{Median of article-level geometric mean runtimes, in microseconds. Bold identifies the lowest group median; wins are counted per 30 articles.}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.207\linewidth}>{\raggedright\arraybackslash}p{0.126\linewidth}>{\raggedright\arraybackslash}p{0.126\linewidth}>{\raggedright\arraybackslash}p{0.153\linewidth}>{\raggedright\arraybackslash}p{0.135\linewidth}>{\raggedright\arraybackslash}p{0.153\linewidth}@{}}
+\toprule
+\textbf{Language / representation} & \textbf{KMP} & \textbf{BMH} & \textbf{Aho--Corasick} & \textbf{Library find} & \textbf{Winner(s)} \\
+\midrule
+Arabic bytes & 68.414 & \textbf{33.505} & 174.290 & 41.756 & BMH 25; find 5 \\
+Arabic code points & 17.467 & 13.894 & 54.183 & \textbf{8.527} & find 30 \\
+English bytes & 28.591 & 29.054 & 89.291 & \textbf{3.946} & find 30 \\
+English code points & 28.150 & 33.299 & 90.206 & \textbf{12.274} & find 30 \\
+\bottomrule
+\end{tabular}
+\end{table}
+In Arabic byte matching, BMH ranks first by group median and article wins. In Arabic code points and both English groups, the library baseline wins every sampled article. Aho--Corasick is last by median in all four groups under the one-pattern protocol. These rankings are conditional on implementation choices, including the hash-based shift table in the main BMH variant.
+
+\subsection{Paired runtime comparisons}
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.94\linewidth]{figures/01_main_runtime.png}
+\caption{Median article aggregates by language and representation; lower is better. Error bars indicate the article-level interquartile range, not a confidence interval.}
+\end{figure}
+On Arabic bytes, BMH is 2.20\ensuremath{\times} faster than library find (adjusted p = 6.98 \ensuremath{\times} 10\ensuremath{^{-5}}) and approximately 2.04\ensuremath{\times} faster than KMP (adjusted p = 4.47 \ensuremath{\times} 10\ensuremath{^{-8}}). By contrast, the KMP--library difference is not significant in Arabic bytes (adjusted p = 1.00); a difference in group medians alone is not proof of a paired effect. In English the KMP--BMH comparison is not significant for bytes (p = 0.786) or code points (p = 1.00), while library find is significantly faster than either method. All p-values here are Holm-adjusted.
+
+\subsection{Representation-dependent differences}
+\begin{table}[!htbp]
+\centering
+\caption{Median paired byte-time / code-point-time ratio and Holm-adjusted p. Values \textgreater{} 1 favor code points; * denotes p \textless{} 0.05.}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.216\linewidth}>{\raggedright\arraybackslash}p{0.171\linewidth}>{\raggedright\arraybackslash}p{0.171\linewidth}>{\raggedright\arraybackslash}p{0.171\linewidth}>{\raggedright\arraybackslash}p{0.171\linewidth}@{}}
+\toprule
+\textbf{Method} & \textbf{Arabic ratio} & \textbf{Arabic p} & \textbf{English ratio} & \textbf{English p} \\
+\midrule
+KMP & 3.504 & 1.49e-8* & 1.010 & 0.0477* \\
+BMH & 1.974 & 1.49e-8* & 0.968 & 0.00103* \\
+Aho--Corasick & 3.098 & 1.49e-8* & 0.999 & 0.716 \\
+Library find & 7.671 & 1.49e-8* & 0.403 & 1.49e-8* \\
+\bottomrule
+\end{tabular}
+\end{table}
+Every Arabic method benefits from the decoded representation when conversion is excluded. Fewer search symbols can reduce scanning and transition work; for BMH, byte-level and scalar-level shift opportunities also differ. These interpretations are consistent with the data, but no character-comparison or hardware-counter instrumentation establishes a unique mechanism. English is largely ASCII in this sample, so the number of search symbols changes less. Library find strongly favors bytes in English; the observed effect is specific to this library and workload. The small English KMP and BMH effects should not be confused with large practical speedups. Pattern-specific results provide another view: Arabic code-point BMH has a median 7.85 microseconds on absent eight-code-point queries but 22.25 microseconds on present four-code-point queries; KMP has 12.45 and 18.40 microseconds, respectively. This is compatible with BMH benefiting from longer opportunities to skip, but match presence and pattern length are jointly different and not isolated in that comparison.
+
+\section{Scaling and memory}
+\subsection{Scaling with input length}
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.94\linewidth]{figures/03_scaling_loglog.png}
+\caption{Median runtime over nested corpus prefixes, plotted on log-log axes. Each prefix series uses a fixed pattern case; the fitted slopes are descriptive.}
+\end{figure}
+The fitted slopes across the 16 language--representation--method combinations range from approximately 0.982 to 1.142. KMP is close to slope one, as predicted by its linear scan. BMH can have O(nm) worst-case comparisons even though near-linear growth is observed at fixed m. Aho--Corasick has near-linear growth for the fixed one-pattern automaton, and the library baseline also grows approximately linearly on these prefixes. Six nested lengths from one corpus per language cannot prove a complexity bound or provide independent replication.
+
+\subsection{Process-level memory}
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.94\linewidth]{figures/04_memory_scaling.png}
+\caption{Peak working set of each fresh process during the scaling experiment. This includes the input representation and runtime overhead.}
+\end{figure}
+Across the main workloads, median peak working sets range from 5.87 to 6.03 MiB; median peak private commit ranges from about 1.11 to 1.34 MiB. On the longest prefixes, code-point processes require more peak working set than byte processes. These OS measurements include process startup, input loading, decoded storage, temporary allocations and result materialization, so they do not isolate auxiliary space. We report them rather than inferring tiny algorithm memory differences from a process-level counter. Theoretical auxiliary costs appear in Table 1.
+
+\section{Engineering ablation and instance analysis}
+\subsection{Dense BMH shift-table ablation}
+The main BMH implementation uses unordered\_map for both representations. The ablation replaces only byte shift-table storage and lookup with a fixed array of 256 entries initialized to the default shift. Construction, right-to-left comparisons, match semantics, inputs, compiler flags and the benchmark procedure otherwise follow the same design. Casting each byte to an unsigned index avoids negative signed-char indexing. The dense variant is not included in the primary four-method ranking.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=.75\linewidth]{figures/05_bmh_ablation.png}
+\caption{Article-paired BMH hash / dense byte-table runtime ratios; values above one favor the dense variant.}
+\end{figure}
+\begin{table}[!htbp]
+\centering
+\caption{BMH byte-table ablation; median paired speedup, central 50\% range, and Holm-adjusted p.}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.207\linewidth}>{\raggedright\arraybackslash}p{0.207\linewidth}>{\raggedright\arraybackslash}p{0.252\linewidth}>{\raggedright\arraybackslash}p{0.234\linewidth}@{}}
+\toprule
+\textbf{Language} & \textbf{Speedup} & \textbf{Q1--Q3} & \textbf{Adjusted p} \\
+\midrule
+Arabic & 2.291\ensuremath{\times} & 2.175--2.896 & 3.73e-9* \\
+English & 1.974\ensuremath{\times} & 1.730--2.323 & 3.73e-9* \\
+\bottomrule
+\end{tabular}
+\end{table}
+The dense table significantly improves this byte-level implementation on both samples. A direct bounded-alphabet lookup avoids a hash lookup and its associated indirection, which is a plausible explanation for the improvement. The result does not imply that a dense table over the full Unicode code-point range would be preferable; table initialization, cache footprint and alphabet size change the trade-off.
+
+\subsection{Three observed cases}
+\begin{table}[!htbp]
+\centering
+\caption{Selected workload medians (microseconds); cases were selected after observing the results, not as an independent test.}
+\small
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.279\linewidth}>{\raggedright\arraybackslash}p{0.243\linewidth}>{\raggedright\arraybackslash}p{0.252\linewidth}>{\raggedright\arraybackslash}p{0.126\linewidth}@{}}
+\toprule
+\textbf{Article / representation} & \textbf{Case; code points; hits} & \textbf{Compared runtime} & \textbf{Ratio} \\
+\midrule
+ar\_article\_0184 / bytes & Absent 8; 6,024; 0 & BMH 6.1; KMP 26.4 & 4.33\ensuremath{\times} \\
+en\_article\_0158 / bytes & Present 8; 51,257; 1 & find 1.6; BMH 85.2 & 53.25\ensuremath{\times} \\
+ar\_article\_0201 / code points & Absent 8; 9,667; 0 & find 3.2; Aho 44.1 & 13.78\ensuremath{\times} \\
+\bottomrule
+\end{tabular}
+\end{table}
+In the first case, no positions are produced and skipping may help BMH. In the second, library find completes a long mostly nonmatching search very quickly; the installed library's implementation is part of the measured effect. In the third, the one-pattern automaton incurs transition work without any dictionary-sharing benefit. These observed examples motivate further instrumentation and are not typical-effect estimates or proof of causes.
+
+\section{Discussion and limitations}
+The research question is answered affirmatively for the evaluated sample: the observed ranking differs between the Arabic-byte condition and the other three conditions. The result is actionable at the level of this system: a representation decision can be more consequential than switching between classic algorithms. The dense shift table illustrates that a data-structure decision can substantially change elapsed time even when the conceptual algorithm stays the same.
+
+The study has several limitations. First, the first-shard Wikipedia preparation yields convenience samples. Articles differ in length, topic, language distribution and pattern frequency. Language is not randomized or causally isolated. Second, the benchmark uses short patterns and one pattern per workload. Long patterns, highly repetitive adversarial texts and large dictionaries may behave differently; in particular, the single-pattern comparison cannot evaluate the main multi-pattern advantage of Aho--Corasick. Third, no Unicode normalization or grapheme-aware matching is performed; equal-looking canonically equivalent strings are not necessarily exact code-point matches.
+
+Fourth, decoding is excluded from search timing. A system that converts every query or document may encounter a different end-to-end trade-off, and code-point storage consumes more space. Fifth, data were collected on one machine and one compiler/library configuration. The process-memory measurements include substantial nonalgorithm overhead. No same-instance timing replication from a published study is available; the standard-library implementation is the directly measured baseline, not a universal state-of-the-art claim. Sixth, we did not measure low-level comparisons, cache misses or branch events. Explanations of speedups are therefore hypotheses consistent with observed measurements.
+
+\section{Reproducibility and conclusion}
+The source code, fixed workload manifest, archived measurements, revision provenance and analysis scripts are publicly available at \url{https://github.com/Eng-ahmedosman/Arabic_String_Matching} (verified initial commit \texttt{c22b361}). After installing the pinned packages from \texttt{requirements.txt}, running \texttt{python reproduce.py} verifies the evidence archive and regenerates all seven paper tables and five analysis figures, checking the eleven analytical CSV tables against the original reference tables. The repository's first \emph{Reproduce paper results} GitHub Actions workflow succeeded on the main branch (43 seconds in the run summary); it built and ran the C++ correctness tests, replayed the archived measurements in a clean environment and uploaded the regenerated artifacts.
+
+This is reproduction of the reported analysis from recorded measurements, not an independent repetition of the original hardware timings. The optional \texttt{run\_fresh.py} entry point supports remeasurement on Windows/UCRT64 using the pinned Wikipedia snapshots or the original prepared corpora and the frozen workload manifest. The full fresh Windows rerun has not been independently verified. The earlier memory recovery validated all 13,824 saved runtime observations before separate process-memory measurements; it did not rerun the timing experiment.
+
+In conclusion, BMH with a hash-based table ranked first in Arabic byte search on this sample, while standard-library find ranked first in Arabic code points and both English representations. Arabic search consistently benefited from decoding when decoding costs were excluded. Dense byte shifts improved BMH independently of language, and scaling was approximately linear at the chosen fixed pattern lengths. We recommend evaluating representation, implementation and workload together rather than selecting a universally best string matcher. Future work should run a full multi-pattern experiment, include end-to-end conversion and normalized matching, balance corpora, and measure additional machines and low-level counters.
+
+\subsection{AI-use and author contributions}
+Generative AI assistance (ChatGPT) was used in developing and debugging code and scripts, organizing the statistical analysis, preparing the report draft, and improving English wording. Measurements come from the recorded local experiments; reported claims and citations require author verification before submission. The six members will review their assigned technical sections, reproduce relevant checks and confirm their actual individual contributions. A verified individual contribution statement must replace this provisional statement before final submission.
+
+\clearpage
+\bibliography{references}
+\end{document}
